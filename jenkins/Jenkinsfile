@@ -2,7 +2,7 @@ pipeline {
     agent any
     options { timeout(time: 30, unit: 'MINUTES'); disableConcurrentBuilds() }
     parameters {
-        string(name: 'GIT_URL', 'https://github.com/abhishekujale/Supply-Chain-Pipeline', description: 'Public HTTPS Git URL (trusted only)')
+        string(name: 'GIT_URL', defaultValue: 'http', description: 'Public HTTPS Git URL (trusted only)')
         string(name: 'BRANCH', defaultValue: 'main')
         string(name: 'DOCKERFILE', defaultValue: 'Dockerfile', description: 'Path inside the repo')
     }
