@@ -32,6 +32,7 @@ flowchart LR
 | Trivy 0.77.0 | Vulnerability and secret scanning, SBOM |
 | Snyk | Dependency and container scanning |
 | GitHub Actions | CI |
+| Jenkins | On-demand image scanning of a Git repository |
 | GitHub Container Registry | Image storage |
 
 ## Project structure
@@ -48,6 +49,7 @@ flowchart LR
 │   └── publish.sh
 ├── scripts/                storage-audit.sh, docker-cleanup.sh
 ├── .github/workflows/      security-pipeline.yml
+├── jenkins/                Dockerfile, docker-compose.yml, Jenkinsfile
 ├── .dockerignore
 ├── .gitignore
 └── README.md
@@ -108,6 +110,38 @@ Expected response: `{"status":"ok"}`
 
 The Snyk steps run only on pushes and need a repository secret named `SNYK_TOKEN`.
 
+## Jenkins on-demand image scan
+
+Enter a public Git URL, and Jenkins builds and scans every `Dockerfile`, `Dockerfile.*` or `*.Dockerfile` in the repository.
+
+> **Warning:** building a repository runs its code, and Jenkins has access to the Docker socket, which gives root-level control of the host. Scan trusted repositories only.
+
+### Start Jenkins
+
+```bash
+export DOCKER_GID=$(stat -c %g /var/run/docker.sock)
+docker compose -f jenkins/docker-compose.yml up -d --build
+docker compose -f jenkins/docker-compose.yml exec jenkins cat /var/jenkins_home/secrets/initialAdminPassword
+```
+
+Open `http://127.0.0.1:8080`, install the suggested plugins, create a **Pipeline** job named `image-scan` and paste in `jenkins/Jenkinsfile`. Run **Build Now** once to register the parameters.
+
+### Parameters
+
+| Parameter | Meaning |
+|---|---|
+| `GIT_URL` | Public HTTPS repository URL |
+| `BRANCH` | Branch to scan (default `main`) |
+| `CONTEXT` | `repo-root` or `dockerfile-folder` |
+
+### Results
+
+- Each image is scanned for HIGH and CRITICAL vulnerabilities and secrets.
+- The build fails on a CRITICAL vulnerability, a build error, a scan error or when no Dockerfile is found.
+- Secrets and HIGH vulnerabilities are reported but do not fail the build.
+- The remaining images are still processed after one fails.
+- `summary.txt` and the numbered reports are saved as build artifacts.
+
 ## Publishing
 
 `publish.sh` needs a GitHub classic token with `write:packages`.
@@ -149,6 +183,9 @@ In March 2026, malicious Trivy releases and GitHub Action tags were published (C
 - Images are not signed and have no build provenance.
 - There is no deployment to a remote environment.
 - JFrog Artifactory and Xray are not integrated.
+- Jenkins uses the host's Docker daemon and is not isolated for untrusted code.
+- The Jenkins scan supports public repositories only and does not run Snyk or the base image check.
+- The Jenkins base image uses a moving tag, and its plugins are not pinned.
 
 ## Future improvements
 
