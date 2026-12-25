@@ -1,0 +1,29 @@
+name: security-pipeline
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: ./security/base-image-check.sh
+      - run: docker build -f docker/Dockerfile -t secure-app:1.0 .
+      - run: ./security/vulnerability-gate.sh secure-app:1.0
+      - run: ./security/trivy-scan.sh secure-app:1.0
+      - name: Install Snyk
+        if: github.event_name == 'push'
+        run: |
+          curl -fLO https://downloads.snyk.io/cli/stable/snyk-linux
+          curl -fLO https://downloads.snyk.io/cli/stable/snyk-linux.sha256
+          sha256sum -c snyk-linux.sha256
+          sudo install -m 0755 snyk-linux /usr/local/bin/snyk
+      - name: Snyk scan
+        if: github.event_name == 'push'
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+        run: ./security/snyk-scan.sh
