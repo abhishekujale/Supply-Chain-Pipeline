@@ -1,3 +1,5 @@
 reports/
 .env
 __pycache__/
+autoscan/password
+.venv/

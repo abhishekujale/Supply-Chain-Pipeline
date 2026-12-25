@@ -49,6 +49,7 @@ flowchart LR
 │   └── publish.sh
 ├── scripts/                storage-audit.sh, docker-cleanup.sh
 ├── .github/workflows/      security-pipeline.yml
+├── autoscan/               app.py (web app)
 ├── jenkins/                Dockerfile, docker-compose.yml, Jenkinsfile
 ├── .dockerignore
 ├── .gitignore
@@ -140,7 +141,44 @@ Open `http://127.0.0.1:8080`, install the suggested plugins, create a **Pipeline
 - The build fails on a CRITICAL vulnerability, a build error, a scan error or when no Dockerfile is found.
 - Secrets and HIGH vulnerabilities are reported but do not fail the build.
 - The remaining images are still processed after one fails.
-- `summary.txt` and the numbered reports are saved as build artifacts.
+- Reports are saved as build artifacts.
+
+## Repository scan web app
+
+Paste a public GitHub URL and click **Scan**. The app clones the repository, builds each Dockerfile, scans each image with Trivy and shows the findings.
+
+> **Warning:** building runs the repository's code on the host. Scan trusted repositories only.
+
+### Run
+
+Needs Docker, Git and `python3-venv`. From the project root:
+
+```bash
+cd autoscan
+python3 -m venv .venv
+.venv/bin/pip install flask==3.1.3
+(umask 077; read -rsp "Password: " PW; printf '%s' "$PW" > password)
+.venv/bin/python app.py
+```
+
+The password step applies to the network version of `app.py`. Enter any username and that password.
+
+The app listens on port 5000. The network version listens on `0.0.0.0`, so open `http://VM_IP:5000`.
+
+### Results
+
+| Result | Meaning |
+|---|---|
+| `PASS` | No CRITICAL vulnerabilities |
+| `BLOCKED` | At least one CRITICAL vulnerability |
+| `BUILD FAILED` | The image could not be built |
+| `SCAN ERROR` | The image could not be saved or scanned |
+
+HIGH vulnerabilities and detected secrets are listed but do not block.
+
+### Network security
+
+The password travels over plain HTTP. Use a trusted network only and never expose the port to the internet. Do not commit `password` or `.venv`.
 
 ## Publishing
 
@@ -183,6 +221,8 @@ In March 2026, malicious Trivy releases and GitHub Action tags were published (C
 - Images are not signed and have no build provenance.
 - There is no deployment to a remote environment.
 - JFrog Artifactory and Xray are not integrated.
+- The web app has no HTTPS, build isolation or saved scan history.
+- The web app supports public GitHub repositories only.
 - Jenkins uses the host's Docker daemon and is not isolated for untrusted code.
 - The Jenkins scan supports public repositories only and does not run Snyk or the base image check.
 - The Jenkins base image uses a moving tag, and its plugins are not pinned.
