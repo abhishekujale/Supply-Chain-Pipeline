@@ -1,10 +1,10 @@
 pipeline {
     agent any
-    options { timeout(time: 30, unit: 'MINUTES'); disableConcurrentBuilds() }
+    options { timeout(time: 60, unit: 'MINUTES'); disableConcurrentBuilds() }
     parameters {
         string(name: 'GIT_URL', defaultValue: 'http', description: 'Public HTTPS Git URL (trusted only)')
         string(name: 'BRANCH', defaultValue: 'main')
-        string(name: 'DOCKERFILE', defaultValue: 'Dockerfile', description: 'Path inside the repo')
+        choice(name: 'CONTEXT', choices: ['repo-root', 'dockerfile-folder'], description: 'Build context')
     }
     stages {
         stage('Clone') {
@@ -12,33 +12,58 @@ pipeline {
                 deleteDir()
                 sh '''
                     case "$GIT_URL" in https://*) ;; *) echo "Enter an https:// URL"; exit 1 ;; esac
-                    case "$DOCKERFILE" in /*|*..*) echo "Invalid Dockerfile path"; exit 1 ;; esac
                     git clone --depth 1 --branch "$BRANCH" -- "$GIT_URL" src
                 '''
             }
         }
-        stage('Build') {
+        stage('Build and scan all') {
             steps {
-                sh 'docker build --pull -f "src/$DOCKERFILE" -t "jenkins-scan:$BUILD_NUMBER" src'
-            }
-        }
-        stage('Scan and gate') {
-            steps {
-                sh '''
+                sh '''#!/usr/bin/env bash
+                    set -uo pipefail
                     mkdir -p reports
                     export TRIVY_CACHE_DIR="$JENKINS_HOME/trivy-cache"
-                    trivy image --scanners vuln,secret --severity HIGH,CRITICAL \
-                        --output reports/trivy-report.txt "jenkins-scan:$BUILD_NUMBER"
-                    trivy image --scanners vuln --severity CRITICAL \
-                        --exit-code 1 "jenkins-scan:$BUILD_NUMBER"
+                    count=0
+                    failed=0
+
+                    while IFS= read -r -d '' file; do
+                        case "${file##*/}" in
+                            *.dockerignore) continue ;;
+                            Dockerfile|Dockerfile.*|*.Dockerfile) ;;
+                            *) continue ;;
+                        esac
+                        count=$((count + 1))
+                        image="jenkins-scan:$BUILD_NUMBER-$count"
+                        context=src
+                        [ "$CONTEXT" = dockerfile-folder ] && context=$(dirname "$file")
+
+                        if ! docker build --pull -f "$file" -t "$image" "$context" </dev/null; then
+                            result="BUILD FAILED"; failed=1
+                        else
+                            code=0
+                            trivy image --scanners vuln,secret --severity HIGH,CRITICAL \
+                                --output "reports/$count.txt" "$image" || code=$?
+                            if [ $code -eq 0 ]; then
+                                trivy image --scanners vuln --severity CRITICAL \
+                                    --exit-code 2 "$image" >/dev/null || code=$?
+                            fi
+                            case $code in
+                                0) result="PASS" ;;
+                                2) result="CRITICAL FOUND"; failed=1 ;;
+                                *) result="SCAN ERROR"; failed=1 ;;
+                            esac
+                            docker image rm "$image" >/dev/null || true
+                        fi
+                        echo "$count.txt | $file | $result" >> reports/summary.txt
+                    done < <(find src -type f -print0)
+
+                    if [ $count -eq 0 ]; then echo "No Dockerfiles found"; exit 1; fi
+                    cat reports/summary.txt
+                    exit $failed
                 '''
             }
         }
     }
     post {
-        always {
-            archiveArtifacts artifacts: 'reports/*', allowEmptyArchive: true
-            sh 'docker image rm "jenkins-scan:$BUILD_NUMBER" || true'
-        }
+        always { archiveArtifacts artifacts: 'reports/*', allowEmptyArchive: true }
     }
 }
